@@ -30,7 +30,7 @@ def ripoc(a, b, m = None):
     t_b = cv2.warpAffine((g_b), M, (w, h))
     (x, y), e = cv2.phaseCorrelate(g_a, t_b)
 
-    return x, y, -angle, scale
+    return x, y, -angle, 1.0/scale
 
 def apply_transformation(img, tx, ty, angle, scale):
     """画像に平行移動、回転、スケールを適用"""
@@ -163,7 +163,7 @@ if __name__ == "__main__":
         
         # 推定されたパラメータで逆変換を適用して復元画像を生成
         h, w, ch = img_original.shape
-        M = cv2.getRotationMatrix2D((w/2,h/2), -estimated_angle, estimated_scale)
+        M = cv2.getRotationMatrix2D((w/2,h/2), -estimated_angle, 1.0/estimated_scale)
         M[0][2] -= estimated_tx
         M[1][2] -= estimated_ty
         
