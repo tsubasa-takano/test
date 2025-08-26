@@ -1,6 +1,8 @@
 import cv2
 import numpy as np
 import random
+import sys
+import os
 
 def ripoc(a, b, m = None):
     g_a = np.asarray(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), 'float')
@@ -47,6 +49,32 @@ def apply_transformation(img, tx, ty, angle, scale):
     # 変換を適用
     transformed = cv2.warpAffine(img, M, (w, h))
     return transformed
+
+def create_overlay_image(img1, img2, alpha=0.5):
+    """2つの画像を重ね合わせる"""
+    # 画像のサイズを確認
+    if img1.shape != img2.shape:
+        # サイズが異なる場合は、img2をimg1のサイズにリサイズ
+        img2 = cv2.resize(img2, (img1.shape[1], img1.shape[0]))
+    
+    # アルファブレンドで重ね合わせ
+    overlay = cv2.addWeighted(img1, alpha, img2, 1-alpha, 0)
+    return overlay
+
+def create_comparison_image(original, transformed, restored):
+    """元画像、変換画像、復元画像を横に並べた比較画像を作成"""
+    # 画像の高さを統一
+    height = original.shape[0]
+    
+    # 各画像をリサイズ（必要に応じて）
+    if transformed.shape[0] != height:
+        transformed = cv2.resize(transformed, (int(transformed.shape[1] * height / transformed.shape[0]), height))
+    if restored.shape[0] != height:
+        restored = cv2.resize(restored, (int(restored.shape[1] * height / restored.shape[0]), height))
+    
+    # 画像を横に連結
+    comparison = np.hstack([original, transformed, restored])
+    return comparison
 
 def generate_random_params():
     """ランダムな変換パラメータを生成"""
@@ -109,16 +137,85 @@ def calculate_error(true_params, estimated_params):
 
 
 if __name__ == "__main__":
-    # 入力画像を読み込み
-    img_original = cv2.imread("mandrill.png")
-    if img_original is None:
-        print("画像ファイル 'mandrill.png' が見つかりません")
+    # コマンドライン引数の処理
+    if len(sys.argv) < 2 or len(sys.argv) > 4:
+        print("使用方法: python main.py <画像ファイルパス> [モード] [テスト回数]")
+        print("例:")
+        print("  python main.py mandrill.png")
+        print("  python main.py mandrill.png 1")
+        print("  python main.py mandrill.png 3 20")
+        print("モード:")
+        print("  1: 固定パラメータテスト")
+        print("  2: ランダムパラメータテスト")
+        print("  3: 精度評価テスト")
+        print("テスト回数: モード3の場合のみ有効（デフォルト: 10）")
+        print("モードを省略した場合は対話式で選択します")
         exit(1)
     
+    image_path = sys.argv[1]
+    
+    # モードの取得（省略可能）
+    mode = None
+    num_tests = 10  # デフォルト値
+    
+    if len(sys.argv) >= 3:
+        try:
+            mode = int(sys.argv[2])
+            if mode not in [1, 2, 3]:
+                print("モードは1、2、3のいずれかを指定してください")
+                exit(1)
+            mode = str(mode)
+        except ValueError:
+            print("モードは数値で指定してください")
+            exit(1)
+    
+    if len(sys.argv) == 4:
+        try:
+            num_tests = int(sys.argv[3])
+            if num_tests <= 0:
+                print("テスト回数は正の整数で指定してください")
+                exit(1)
+        except ValueError:
+            print("テスト回数は数値で指定してください")
+            exit(1)
+    
+    # 画像ファイルの存在確認
+    if not os.path.exists(image_path):
+        print(f"画像ファイル '{image_path}' が見つかりません")
+        exit(1)
+    
+    # 入力画像を読み込み
+    img_original = cv2.imread(image_path)
+    if img_original is None:
+        print(f"画像ファイル '{image_path}' を読み込めません")
+        exit(1)
+    
+    print(f"画像ファイル '{image_path}' を読み込みました")
     print("1つの画像から変換パラメータの推定精度をテストします\n")
     
-    # モード選択
-    mode = input("実行モードを選択してください:\n1. 固定パラメータテスト\n2. ランダムパラメータテスト\n3. 精度評価テスト\n選択 (1-3): ").strip()
+    # 出力フォルダを作成
+    output_dir = "output"
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
+        print(f"出力フォルダ '{output_dir}' を作成しました")
+    
+    # 出力ファイル名のベースを設定（拡張子を除く）
+    base_name = os.path.splitext(os.path.basename(image_path))[0]
+    
+    # モード選択（引数で指定されていない場合は対話式）
+    if mode is None:
+        mode = input("実行モードを選択してください:\n1. 固定パラメータテスト\n2. ランダムパラメータテスト\n3. 精度評価テスト\n選択 (1-3): ").strip()
+        # 対話式でモード3が選択された場合、テスト回数も入力
+        if mode == "3":
+            num_tests = int(input("テスト回数を入力してください (デフォルト: 10): ") or "10")
+    else:
+        print(f"モード {mode} で実行します")
+        if mode == "1":
+            print("固定パラメータテスト")
+        elif mode == "2":
+            print("ランダムパラメータテスト")
+        elif mode == "3":
+            print(f"精度評価テスト（{num_tests}回）")
     
     if mode == "1":
         # 固定パラメータでのテスト
@@ -137,8 +234,9 @@ if __name__ == "__main__":
         img_transformed = apply_transformation(img_original, true_tx, true_ty, true_angle, true_scale)
         
         # 変換後の画像を保存
-        cv2.imwrite("mandrill-transformed.png", img_transformed)
-        print("変換後の画像を 'mandrill-transformed.png' として保存しました")
+        transformed_filename = os.path.join(output_dir, f"{base_name}-transformed.png")
+        cv2.imwrite(transformed_filename, img_transformed)
+        print(f"変換後の画像を '{transformed_filename}' として保存しました")
         
         # RIPOCアルゴリズムで変換パラメータを推定
         estimated_tx, estimated_ty, estimated_angle, estimated_scale = ripoc(img_original, img_transformed)
@@ -168,8 +266,21 @@ if __name__ == "__main__":
         M[1][2] -= estimated_ty
         
         img_restored = cv2.warpAffine(img_transformed, M, (w, h))
-        cv2.imwrite("mandrill-restored.png", img_restored)
-        print("復元画像を 'mandrill-restored.png' として保存しました")
+        restored_filename = os.path.join(output_dir, f"{base_name}-restored.png")
+        cv2.imwrite(restored_filename, img_restored)
+        print(f"復元画像を '{restored_filename}' として保存しました")
+        
+        # 重ね合わせ画像を作成・保存
+        overlay_original_restored = create_overlay_image(img_original, img_restored)
+        overlay_filename = os.path.join(output_dir, f"{base_name}-overlay.png")
+        cv2.imwrite(overlay_filename, overlay_original_restored)
+        print(f"重ね合わせ画像（元画像+復元画像）を '{overlay_filename}' として保存しました")
+        
+        # 比較画像を作成・保存
+        comparison_image = create_comparison_image(img_original, img_transformed, img_restored)
+        comparison_filename = os.path.join(output_dir, f"{base_name}-comparison.png")
+        cv2.imwrite(comparison_filename, comparison_image)
+        print(f"比較画像（元画像|変換画像|復元画像）を '{comparison_filename}' として保存しました")
         
     elif mode == "2":
         # ランダムパラメータでのテスト
@@ -183,7 +294,9 @@ if __name__ == "__main__":
         
         # 変換を適用
         img_transformed = apply_transformation(img_original, true_tx, true_ty, true_angle, true_scale)
-        cv2.imwrite("mandrill-transformed.png", img_transformed)
+        transformed_filename = os.path.join(output_dir, f"{base_name}-transformed.png")
+        cv2.imwrite(transformed_filename, img_transformed)
+        print(f"変換後の画像を '{transformed_filename}' として保存しました")
         
         # パラメータを推定
         estimated_tx, estimated_ty, estimated_angle, estimated_scale = ripoc(img_original, img_transformed)
@@ -205,9 +318,31 @@ if __name__ == "__main__":
         print(f"回転角度誤差: {angle_error:.2f} 度")
         print(f"スケール誤差: {scale_error:.4f}")
         
+        # 復元画像を作成
+        h, w, ch = img_original.shape
+        M = cv2.getRotationMatrix2D((w/2,h/2), -estimated_angle, 1.0/estimated_scale)
+        M[0][2] -= estimated_tx
+        M[1][2] -= estimated_ty
+        
+        img_restored = cv2.warpAffine(img_transformed, M, (w, h))
+        restored_filename = os.path.join(output_dir, f"{base_name}-restored.png")
+        cv2.imwrite(restored_filename, img_restored)
+        print(f"復元画像を '{restored_filename}' として保存しました")
+        
+        # 重ね合わせ画像を作成・保存
+        overlay_original_restored = create_overlay_image(img_original, img_restored)
+        overlay_filename = os.path.join(output_dir, f"{base_name}-overlay.png")
+        cv2.imwrite(overlay_filename, overlay_original_restored)
+        print(f"重ね合わせ画像（元画像+復元画像）を '{overlay_filename}' として保存しました")
+        
+        # 比較画像を作成・保存
+        comparison_image = create_comparison_image(img_original, img_transformed, img_restored)
+        comparison_filename = os.path.join(output_dir, f"{base_name}-comparison.png")
+        cv2.imwrite(comparison_filename, comparison_image)
+        print(f"比較画像（元画像|変換画像|復元画像）を '{comparison_filename}' として保存しました")
+        
     elif mode == "3":
         # 精度評価テスト
-        num_tests = int(input("テスト回数を入力してください (デフォルト: 10): ") or "10")
         test_accuracy(img_original, num_tests)
         
     else:
