@@ -103,10 +103,10 @@ def test_accuracy(img, num_tests=10):
         # パラメータを推定
         est_tx, est_ty, est_angle, est_scale = ripoc(img, img_transformed)
         
-        # 誤差を計算
+        # 誤差を計算（post座標系で比較）
         true_params = (true_tx, true_ty, true_angle, true_scale)
         estimated_params = (est_tx, est_ty, est_angle, est_scale)
-        tx_err, ty_err, angle_err, scale_err = calculate_error(true_params, estimated_params)
+        tx_err, ty_err, angle_err, scale_err = calculate_error(true_params, estimated_params, "post")
         
         tx_errors.append(tx_err)
         ty_errors.append(ty_err)
@@ -123,13 +123,32 @@ def test_accuracy(img, num_tests=10):
     print(f"回転角度誤差: 平均={np.mean(angle_errors):.2f}, 標準偏差={np.std(angle_errors):.2f}")
     print(f"スケール誤差: 平均={np.mean(scale_errors):.4f}, 標準偏差={np.std(scale_errors):.4f}")
 
-def calculate_error(true_params, estimated_params):
-    """真の変換パラメータと推定された変換パラメータの誤差を計算"""
-    tx_true, ty_true, angle_true, scale_true = true_params
-    tx_est, ty_est, angle_est, scale_est = estimated_params
+def calculate_error(true_params, estimated_params, compare_frame="post"):
+    """真の変換パラメータと推定された変換パラメータの誤差を計算
     
-    tx_error = abs(tx_true - tx_est)
-    ty_error = abs(ty_true - ty_est)
+    Args:
+        true_params: 真の変換パラメータ (post-transformation)
+        estimated_params: 推定された変換パラメータ (pre-transformation)
+        compare_frame: 比較する座標系 ("post" または "pre")
+    """
+    tx_true, ty_true, angle_true, scale_true = true_params
+    tx_est_pre, ty_est_pre, angle_est, scale_est = estimated_params
+    
+    if compare_frame == "post":
+        # 真値は post。推定値(pre)→post に変換して比較
+        A = cv2.getRotationMatrix2D((0,0), angle_true, scale_true)[:, :2]
+        tx_est_post, ty_est_post = (A @ np.array([tx_est_pre, ty_est_pre], dtype=np.float64)).tolist()
+        tx_error = abs(tx_true - tx_est_post)
+        ty_error = abs(ty_true - ty_est_post)
+    elif compare_frame == "pre":
+        # 逆に真値(post)を pre に変換して比較
+        Ainv = cv2.getRotationMatrix2D((0,0), -angle_true, 1.0/scale_true)[:, :2]
+        tx_true_pre, ty_true_pre = (Ainv @ np.array([tx_true, ty_true], dtype=np.float64)).tolist()
+        tx_error = abs(tx_true_pre - tx_est_pre)
+        ty_error = abs(ty_true_pre - ty_est_pre)
+    else:
+        raise ValueError("compare_frame must be 'post' or 'pre'")
+    
     angle_error = abs(angle_true - angle_est)
     scale_error = abs(scale_true - scale_est)
     
@@ -224,7 +243,7 @@ if __name__ == "__main__":
         true_angle = 15.0   # 回転角度（度）
         true_scale = 1.2    # スケール
         
-        print("\n=== 真の変換パラメータ ===")
+        print("\n=== 真の変換パラメータ (post-transformation) ===")
         print(f"平行移動 (tx, ty): ({true_tx:.2f}, {true_ty:.2f})")
         print(f"回転角度: {true_angle:.2f}度")
         print(f"スケール: {true_scale:.2f}")
@@ -241,18 +260,28 @@ if __name__ == "__main__":
         # RIPOCアルゴリズムで変換パラメータを推定
         estimated_tx, estimated_ty, estimated_angle, estimated_scale = ripoc(img_original, img_transformed)
         
-        print("=== 推定された変換パラメータ ===")
+        print("=== 推定された変換パラメータ (pre-transformation) ===")
         print(f"平行移動 (tx, ty): ({estimated_tx:.2f}, {estimated_ty:.2f})")
         print(f"回転角度: {estimated_angle:.2f}度") 
         print(f"スケール: {estimated_scale:.2f}")
         print()
         
-        # 誤差を計算
+        # 誤差を計算（post座標系で比較）
         true_params = (true_tx, true_ty, true_angle, true_scale)
         estimated_params = (estimated_tx, estimated_ty, estimated_angle, estimated_scale)
-        tx_error, ty_error, angle_error, scale_error = calculate_error(true_params, estimated_params)
+        tx_error, ty_error, angle_error, scale_error = calculate_error(true_params, estimated_params, "post")
         
-        print("=== 誤差 ===")
+        # post座標系に変換した推定値も表示
+        A = cv2.getRotationMatrix2D((0,0), true_angle, true_scale)[:, :2]
+        estimated_tx_post, estimated_ty_post = (A @ np.array([estimated_tx, estimated_ty], dtype=np.float64)).tolist()
+        
+        print("=== 推定された変換パラメータ (post-transformation) ===")
+        print(f"平行移動 (tx, ty): ({estimated_tx_post:.2f}, {estimated_ty_post:.2f})")
+        print(f"回転角度: {estimated_angle:.2f}度") 
+        print(f"スケール: {estimated_scale:.2f}")
+        print()
+        
+        print("=== 誤差 (post座標系で比較) ===")
         print(f"平行移動誤差 (tx): {tx_error:.2f} ピクセル")
         print(f"平行移動誤差 (ty): {ty_error:.2f} ピクセル")
         print(f"回転角度誤差: {angle_error:.2f} 度")
@@ -286,7 +315,7 @@ if __name__ == "__main__":
         # ランダムパラメータでのテスト
         true_tx, true_ty, true_angle, true_scale = generate_random_params()
         
-        print("\n=== ランダムに生成された変換パラメータ ===")
+        print("\n=== ランダムに生成された変換パラメータ (post-transformation) ===")
         print(f"平行移動 (tx, ty): ({true_tx:.2f}, {true_ty:.2f})")
         print(f"回転角度: {true_angle:.2f}度")
         print(f"スケール: {true_scale:.2f}")
@@ -301,22 +330,33 @@ if __name__ == "__main__":
         # パラメータを推定
         estimated_tx, estimated_ty, estimated_angle, estimated_scale = ripoc(img_original, img_transformed)
 
-        print("=== 推定された変換パラメータ ===")
+        print("=== 推定された変換パラメータ (pre-transformation) ===")
         print(f"平行移動 (tx, ty): ({estimated_tx:.2f}, {estimated_ty:.2f})")
         print(f"回転角度: {estimated_angle:.2f}度") 
         print(f"スケール: {estimated_scale:.2f}")
         print()
         
-        # 誤差を計算
+        # 誤差を計算（post座標系で比較）
         true_params = (true_tx, true_ty, true_angle, true_scale)
         estimated_params = (estimated_tx, estimated_ty, estimated_angle, estimated_scale)
-        tx_error, ty_error, angle_error, scale_error = calculate_error(true_params, estimated_params)
+        tx_error, ty_error, angle_error, scale_error = calculate_error(true_params, estimated_params, "post")
         
-        print("=== 誤差 ===")
+        # post座標系に変換した推定値も表示
+        A = cv2.getRotationMatrix2D((0,0), true_angle, true_scale)[:, :2]
+        estimated_tx_post, estimated_ty_post = (A @ np.array([estimated_tx, estimated_ty], dtype=np.float64)).tolist()
+        
+        print("=== 推定された変換パラメータ (post-transformation) ===")
+        print(f"平行移動 (tx, ty): ({estimated_tx_post:.2f}, {estimated_ty_post:.2f})")
+        print(f"回転角度: {estimated_angle:.2f}度") 
+        print(f"スケール: {estimated_scale:.2f}")
+        print()
+        
+        print("=== 誤差 (post座標系で比較) ===")
         print(f"平行移動誤差 (tx): {tx_error:.2f} ピクセル")
         print(f"平行移動誤差 (ty): {ty_error:.2f} ピクセル")
         print(f"回転角度誤差: {angle_error:.2f} 度")
         print(f"スケール誤差: {scale_error:.4f}")
+        print()
         
         # 復元画像を作成
         h, w, ch = img_original.shape
